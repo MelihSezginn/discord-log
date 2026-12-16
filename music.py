@@ -1,4 +1,5 @@
 import os
+from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 import discord
 from discord import app_commands, ui
 from discord.ext import commands
@@ -6,7 +7,7 @@ import wavelink
 
 DEFAULT_THUMB = "https://i.imgur.com/8b2K7jM.png"
 
-# Yedekli ücretsiz Lavalink v4 ses sunucuları (biri dolarsa veya bakıma girerse diğeri devralır)
+# Yedekli ücretsiz Lavalink v4 ses sunucuları
 PUBLIC_NODES = [
     {
         "identifier": "Jirayu-Main",
@@ -19,6 +20,22 @@ PUBLIC_NODES = [
         "password": "https://seretia.link/discord",
     },
 ]
+
+
+def clean_query(query: str) -> str:
+    """YouTube tek video linkindeki &list= / &start_radio= eklerini temizler ki 50 şarkılık liste çekmesin."""
+    q = query.strip()
+    if not q.startswith(("http://", "https://")):
+        return q
+    parsed = urlparse(q)
+    host = parsed.netloc.lower()
+    if "youtube.com" in host or "music.youtube.com" in host:
+        params = parse_qs(parsed.query)
+        if "v" in params:
+            # Sadece tek videoyu al, playlist/mix parametrelerini at
+            clean_qs = urlencode({"v": params["v"][0]})
+            return urlunparse((parsed.scheme, parsed.netloc, parsed.path, "", clean_qs, ""))
+    return q
 
 
 def format_ms(ms: int) -> str:
@@ -299,13 +316,11 @@ class MusicCog(commands.Cog):
     async def cog_load(self):
         nodes: list[wavelink.Node] = []
 
-        # Eğer Render'da özel LAVALINK_URI girildiyse ilk sıraya onu ekle
         custom_uri = os.getenv("LAVALINK_URI", "").strip()
         custom_pass = os.getenv("LAVALINK_PASSWORD", "").strip()
         if custom_uri and custom_pass:
             nodes.append(wavelink.Node(identifier="Custom-Node", uri=custom_uri, password=custom_pass))
 
-        # Gömülü yedek sunucuları ekle
         for cfg in PUBLIC_NODES:
             nodes.append(wavelink.Node(identifier=cfg["identifier"], uri=cfg["uri"], password=cfg["password"]))
 
@@ -353,19 +368,20 @@ class MusicCog(commands.Cog):
                 await player.disconnect()
 
     async def _search_smart(self, query: str) -> wavelink.Search:
-        is_url = query.startswith(("http://", "https://"))
+        cleaned = clean_query(query)
+        is_url = cleaned.startswith(("http://", "https://"))
         try:
-            tracks = await wavelink.Playable.search(query)
+            tracks = await wavelink.Playable.search(cleaned)
             if tracks:
                 return tracks
         except Exception:
             if is_url:
                 raise
         if not is_url:
-            return await wavelink.Playable.search(query, source="scsearch")
+            return await wavelink.Playable.search(cleaned, source="scsearch")
         return []
 
-    async def _handle_play(self, interaction: discord.Interaction, query: str):
+    async def _handle_play(self, interaction: discord.Interaction, query: str, play_now: bool):
         if not interaction.user.voice or not interaction.user.voice.channel:
             await interaction.response.send_message("Önce bir ses kanalına katılmalısın.", ephemeral=True)
             return
@@ -384,7 +400,8 @@ class MusicCog(commands.Cog):
         elif player.channel != target_channel:
             await player.move_to(target_channel)
 
-        player.autoplay = wavelink.AutoPlayMode.partial
+        # Kendi kafasına alakasız şarkı çalmasın diye autoplay tamamen kapalı
+        player.autoplay = wavelink.AutoPlayMode.disabled
 
         try:
             tracks = await self._search_smart(query)
@@ -399,6 +416,17 @@ class MusicCog(commands.Cog):
         meta = self.get_meta(interaction.guild.id)
         meta["requester"] = interaction.user.mention
 
+        # /pub komutu: eski sırayı temizle ve doğrudan yeni şarkıyı başlat
+        if play_now:
+            player.queue.clear()
+            track = tracks[0] if isinstance(tracks, wavelink.Playlist) else tracks[0]
+            track.extras = {"requester": interaction.user.mention}
+            await player.play(track, replace=True)
+            sent = await interaction.followup.send(view=NowPlayingLayout(self, player), wait=True)
+            meta["message"] = sent
+            return
+
+        # /sirayaekle komutu: çalan şarkıyı bozmadan kuyruğa ekle
         if isinstance(tracks, wavelink.Playlist):
             for t in tracks:
                 t.extras = {"requester": interaction.user.mention}
@@ -422,15 +450,15 @@ class MusicCog(commands.Cog):
                 except Exception:
                     pass
 
-    @app_commands.command(name="pub", description="Sese katılır ve şarkıyı anında modern panelle çalar.")
+    @app_commands.command(name="pub", description="Eski sırayı temizler ve yazdığın şarkıyı anında çalar.")
     @app_commands.describe(sarki="Şarkı adı veya YouTube / Spotify / SoundCloud linki")
     async def pub(self, interaction: discord.Interaction, sarki: str):
-        await self._handle_play(interaction, sarki)
+        await self._handle_play(interaction, sarki, play_now=True)
 
     @app_commands.command(name="sirayaekle", description="Çalan şarkıyı bozmadan sıraya yeni şarkı veya liste ekler.")
     @app_commands.describe(sarki="Sıraya eklenecek şarkı adı veya linki")
     async def sirayaekle(self, interaction: discord.Interaction, sarki: str):
-        await self._handle_play(interaction, sarki)
+        await self._handle_play(interaction, sarki, play_now=False)
 
     @app_commands.command(name="sira", description="Kuyrukta bekleyen şarkı listesini gösterir.")
     async def sira(self, interaction: discord.Interaction):
