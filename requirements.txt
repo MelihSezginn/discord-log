@@ -3,3 +3,4 @@ discord.py[voice]
 yt-dlp
 PyNaCl
 audioop-lts
+imageio-ffmpeg
