@@ -1,28 +1,48 @@
 import asyncio
+import os
+import tempfile
 from collections import deque
 import discord
 from discord import app_commands
 from discord.ext import commands
 import yt_dlp
 
-YTDL_OPTIONS = {
-    "format": "bestaudio/best",
-    "default_search": "ytsearch",
-    "noplaylist": True,
-    "quiet": True,
-    "no_warnings": True,
-    "source_address": "0.0.0.0",
-}
+
+def get_cookie_file() -> str | None:
+    """Sunucu ortam değişkenindeki YOUTUBE_COOKIES metnini geçici dosyaya yazar."""
+    cookie_data = os.getenv("YOUTUBE_COOKIES")
+    if not cookie_data or not cookie_data.strip():
+        return None
+    cookie_path = os.path.join(tempfile.gettempdir(), "yt_cookies.txt")
+    with open(cookie_path, "w", encoding="utf-8") as f:
+        f.write(cookie_data.strip() + "\n")
+    return cookie_path
+
+
+def build_ytdl() -> yt_dlp.YoutubeDL:
+    options = {
+        "format": "bestaudio/best",
+        "default_search": "ytsearch",
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+        "source_address": "0.0.0.0",
+    }
+    cookie_file = get_cookie_file()
+    if cookie_file:
+        options["cookiefile"] = cookie_file
+    return yt_dlp.YoutubeDL(options)
+
 
 FFMPEG_OPTIONS = {
     "before_options": "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5",
     "options": "-vn -b:a 192k",
 }
 
-ytdl = yt_dlp.YoutubeDL(YTDL_OPTIONS)
+ytdl = build_ytdl()
 
 
-def fetch_track_sync(query: str) -> dict | None:
+def _extract(query: str) -> dict | None:
     info = ytdl.extract_info(query, download=False)
     if not info:
         return None
@@ -36,6 +56,20 @@ def fetch_track_sync(query: str) -> dict | None:
         "webpage_url": info.get("webpage_url", query),
         "query": info.get("webpage_url", query),
     }
+
+
+def fetch_track_sync(query: str) -> dict | None:
+    is_url = query.startswith(("http://", "https://"))
+    try:
+        return _extract(query)
+    except Exception as first_err:
+        # YouTube bot doğrulamasına takılırsa ve arama metni girildiyse SoundCloud'dan dene
+        if not is_url:
+            try:
+                return _extract(f"scsearch1:{query}")
+            except Exception:
+                pass
+        raise first_err
 
 
 class GuildMusicState:
@@ -144,7 +178,13 @@ class MusicCog(commands.Cog):
         try:
             track = await loop.run_in_executor(None, fetch_track_sync, sarki)
         except Exception as e:
-            await interaction.followup.send(f"Şarkı alınırken hata oluştu: `{e}`")
+            err_msg = str(e)
+            if "Sign in to confirm" in err_msg:
+                await interaction.followup.send(
+                    "YouTube sunucu IP'sini engelledi. Doğrudan YouTube linki yerine **şarkı adını yazarak** aratabilir veya sunucuya `YOUTUBE_COOKIES` ekleyebilirsin."
+                )
+            else:
+                await interaction.followup.send(f"Şarkı alınırken hata oluştu: `{err_msg}`")
             return
 
         if not track:
