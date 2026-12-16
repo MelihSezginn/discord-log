@@ -1,6 +1,7 @@
 flask
 discord.py[voice]
-yt-dlp
+yt-dlp[default]
+deno
 PyNaCl
 audioop-lts
 imageio-ffmpeg
