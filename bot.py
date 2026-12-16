@@ -12,6 +12,14 @@ intents.moderation = True
 bot = commands.Bot(command_prefix="!", intents=intents)
 LOG_KANAL_ID = 1581845873695137872
 
+
+async def setup_hook():
+    await bot.load_extension("music")
+    await bot.tree.sync()
+
+
+bot.setup_hook = setup_hook
+
 # İşlem Türleri Sözlüğü
 ISLEMLER = {
     "guild_update": "Sunucu Ayarları Güncellendi",
@@ -147,13 +155,25 @@ DEGER_SOZLUGU = {
     "category": "Kategori"
 }
 
+KULLANICI_ISLEMLERI = {
+    "kick",
+    "ban",
+    "unban",
+    "member_update",
+    "member_role_update",
+    "member_move",
+    "member_disconnect",
+    "bot_add"
+}
+
+
 def izinleri_coz(eski_perm, yeni_perm):
     eski_set = {k for k, v in eski_perm if v} if isinstance(eski_perm, discord.Permissions) else set()
     yeni_set = {k for k, v in yeni_perm if v} if isinstance(yeni_perm, discord.Permissions) else set()
-    
+
     eklenenler = [IZIN_ADLARI.get(i, i) for i in (yeni_set - eski_set)]
     cikarilanlar = [IZIN_ADLARI.get(i, i) for i in (eski_set - yeni_set)]
-    
+
     sonuc = []
     if eklenenler:
         sonuc.append(f"✅ Eklenen: {', '.join(eklenenler)}")
@@ -161,11 +181,14 @@ def izinleri_coz(eski_perm, yeni_perm):
         sonuc.append(f"❌ Kaldırılan: {', '.join(cikarilanlar)}")
     return " | ".join(sonuc) if sonuc else None
 
+
 def deger_cevir(deger):
     if deger is None:
         return "Yok"
     if isinstance(deger, bool):
         return "Evet" if deger else "Hayır"
+    if hasattr(deger, "mention"):
+        return deger.mention
     metin = str(deger)
     if metin in DEGER_SOZLUGU:
         return DEGER_SOZLUGU[metin]
@@ -173,20 +196,33 @@ def deger_cevir(deger):
         return None
     return metin
 
+
 @bot.event
 async def on_ready():
     print(f"{bot.user} aktif ve Türkçe log tutuyor!")
+
 
 @bot.event
 async def on_audit_log_entry_create(entry: discord.AuditLogEntry):
     log_kanali = bot.get_channel(LOG_KANAL_ID)
     if not log_kanali:
-        return
+        try:
+            log_kanali = await bot.fetch_channel(LOG_KANAL_ID)
+        except Exception:
+            return
 
-    yapan = f"{entry.user} (`{entry.user.id}`)" if entry.user else "Bilinmiyor"
-    hedef = f"{entry.target} (`{getattr(entry.target, 'id', 'Yok')}`)" if entry.target else "Yok"
-    
     ham_islem = entry.action.name
+    yapan = entry.user.mention if entry.user else "Bilinmiyor"
+
+    if not entry.target:
+        hedef = "Yok"
+    elif hasattr(entry.target, "mention"):
+        hedef = entry.target.mention
+    elif isinstance(entry.target, discord.Object) and ham_islem in KULLANICI_ISLEMLERI:
+        hedef = f"<@{entry.target.id}>"
+    else:
+        hedef = str(entry.target)
+
     islem_turu = ISLEMLER.get(ham_islem, ham_islem.replace("_", " ").upper())
     sebep = entry.reason if entry.reason else "Belirtilmemiş"
 
@@ -205,7 +241,7 @@ async def on_audit_log_entry_create(entry: discord.AuditLogEntry):
             yeni_deger = getattr(entry.after, attr, None)
             if eski_deger != yeni_deger:
                 ozellik_adi = OZELLIKLER.get(attr, attr)
-                
+
                 # İzin bitlerini (Permissions) tek tek Türkçe isimlerine çevir
                 if isinstance(eski_deger, discord.Permissions) or isinstance(yeni_deger, discord.Permissions):
                     izin_farki = izinleri_coz(eski_deger, yeni_deger)
@@ -215,20 +251,24 @@ async def on_audit_log_entry_create(entry: discord.AuditLogEntry):
 
                 eski_tr = deger_cevir(eski_deger)
                 yeni_tr = deger_cevir(yeni_deger)
-                
+
                 if eski_tr is None or yeni_tr is None or attr == "flags":
                     continue
-                    
-                degisiklikler.append(f"**{ozellik_adi}:** `{eski_tr}` ➔ `{yeni_tr}`")
-        
+
+                # Etiket (mention) ise backtick içine alma ki @kullanıcı düzgün görünsün
+                eski_gosterim = eski_tr if eski_tr.startswith("<") else f"`{eski_tr}`"
+                yeni_gosterim = yeni_tr if yeni_tr.startswith("<") else f"`{yeni_tr}`"
+                degisiklikler.append(f"**{ozellik_adi}:** {eski_gosterim} ➔ {yeni_gosterim}")
+
         if degisiklikler:
             embed.add_field(
-                name="🔄 Değişiklikler", 
-                value="\n".join(degisiklikler[:10]), 
+                name="🔄 Değişiklikler",
+                value="\n".join(degisiklikler[:10]),
                 inline=False
             )
 
     await log_kanali.send(embed=embed)
+
 
 keep_alive()
 bot.run(os.environ.get("TOKEN"))
