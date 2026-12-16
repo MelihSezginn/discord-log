@@ -24,17 +24,12 @@ def get_cookie_file() -> str | None:
 
 def build_ytdl() -> yt_dlp.YoutubeDL:
     options = {
-        "format": "bestaudio[protocol^=http]/bestaudio/best",
-        "default_search": "ytsearch",
+        "format": "bestaudio/best",
+        "default_search": "ytsearch1",
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
         "source_address": "0.0.0.0",
-        "extractor_args": {
-            "youtube": {
-                "player_client": ["android_vr", "web_safari", "tv"],
-            }
-        },
     }
     cookie_file = get_cookie_file()
     if cookie_file:
@@ -46,7 +41,6 @@ ytdl = build_ytdl()
 
 
 def get_ffmpeg_options(stream_url: str) -> dict:
-    """HLS (.m3u8) ve normal HTTP akışları için uyumlu FFmpeg ayarlarını döndürür."""
     if ".m3u8" in stream_url:
         return {
             "executable": FFMPEG_EXE,
@@ -59,8 +53,9 @@ def get_ffmpeg_options(stream_url: str) -> dict:
     }
 
 
-def _extract(query: str) -> dict | None:
-    info = ytdl.extract_info(query, download=False)
+def fetch_track_sync(query: str) -> dict | None:
+    search_query = query if query.startswith(("http://", "https://")) else f"ytsearch1:{query}"
+    info = ytdl.extract_info(search_query, download=False)
     if not info:
         return None
     if "entries" in info:
@@ -71,21 +66,8 @@ def _extract(query: str) -> dict | None:
         "stream_url": info["url"],
         "title": info.get("title", "Bilinmeyen Parça"),
         "webpage_url": info.get("webpage_url", query),
-        "query": info.get("webpage_url", query),
+        "query": info.get("webpage_url", search_query),
     }
-
-
-def fetch_track_sync(query: str) -> dict | None:
-    is_url = query.startswith(("http://", "https://"))
-    try:
-        return _extract(query)
-    except Exception as first_err:
-        if not is_url:
-            try:
-                return _extract(f"scsearch1:{query}")
-            except Exception:
-                pass
-        raise first_err
 
 
 class GuildMusicState:
@@ -127,6 +109,7 @@ class GuildMusicState:
                     "title": self.current["title"],
                     "webpage_url": self.current["webpage_url"],
                     "query": self.current["query"],
+                    "requester": self.current.get("requester", "Bilinmiyor"),
                     "stream_url": None,
                 })
             if not self.queue:
@@ -173,8 +156,8 @@ class MusicCog(commands.Cog):
             state.current = None
             await vc.disconnect()
 
-    @app_commands.command(name="pub", description="Sese katılır ve link veya şarkı adıyla reklamsız müzik çalar.")
-    @app_commands.describe(sarki="Şarkı adı veya YouTube / SoundCloud linki")
+    @app_commands.command(name="pub", description="Sese katılır ve YouTube linki veya şarkı adıyla reklamsız müzik çalar.")
+    @app_commands.describe(sarki="YouTube linki veya şarkı adı")
     async def pub(self, interaction: discord.Interaction, sarki: str):
         if not interaction.user.voice or not interaction.user.voice.channel:
             await interaction.response.send_message("Önce bir ses kanalına katılmalısın.", ephemeral=True)
@@ -195,27 +178,26 @@ class MusicCog(commands.Cog):
         try:
             track = await loop.run_in_executor(None, fetch_track_sync, sarki)
         except Exception as e:
-            err_msg = str(e)
-            if "Sign in to confirm" in err_msg:
-                await interaction.followup.send(
-                    "YouTube sunucu IP'sini engelledi. Doğrudan YouTube linki yerine **şarkı adını yazarak** aratabilir veya sunucuya `YOUTUBE_COOKIES` ekleyebilirsin."
-                )
-            else:
-                await interaction.followup.send(f"Şarkı alınırken hata oluştu: `{err_msg}`")
+            await interaction.followup.send(f"Şarkı alınırken hata oluştu: `{e}`")
             return
 
         if not track:
-            await interaction.followup.send("Aramana uygun sonuç bulunamadı.")
+            await interaction.followup.send("YouTube'da aramana uygun sonuç bulunamadı.")
             return
 
+        track["requester"] = interaction.user.mention
         state.queue.append(track)
 
         if not vc.is_playing() and not vc.is_paused():
             await state.play_next()
-            await interaction.followup.send(f"Çalınıyor: **[{track['title']}]({track['webpage_url']})**")
+            await interaction.followup.send(
+                f"{interaction.user.mention} bu müziği çaldı: **[{track['title']}]({track['webpage_url']})**"
+            )
         else:
             state.schedule_prefetch()
-            await interaction.followup.send(f"Sıraya eklendi (#{len(state.queue)}): **[{track['title']}]({track['webpage_url']})**")
+            await interaction.followup.send(
+                f"{interaction.user.mention} sıraya ekledi (#{len(state.queue)}): **[{track['title']}]({track['webpage_url']})**"
+            )
 
     @app_commands.command(name="dongu", description="Döngü modunu değiştirir (Kapalı / Tek Şarkı / Tüm Sıra).")
     async def dongu(self, interaction: discord.Interaction):
@@ -239,7 +221,7 @@ class MusicCog(commands.Cog):
         if state.loop_mode == "single":
             state.loop_mode = "off"
         vc.stop()
-        await interaction.response.send_message("Şarkı geçildi.")
+        await interaction.response.send_message(f"{interaction.user.mention} şarkıyı geçti.")
 
     @app_commands.command(name="dur", description="Müziği durdurur ve botu sesten çıkarır.")
     async def dur(self, interaction: discord.Interaction):
@@ -250,7 +232,7 @@ class MusicCog(commands.Cog):
             state.current = None
             state.loop_mode = "off"
             await vc.disconnect()
-            await interaction.response.send_message("Müzik durduruldu ve kanaldan ayrıldım.")
+            await interaction.response.send_message(f"{interaction.user.mention} müziği durdurdu.")
         else:
             await interaction.response.send_message("Şu anda bir ses kanalında değilim.", ephemeral=True)
 
