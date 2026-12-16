@@ -1,2 +1,6 @@
 discord.py
 flask
+discord.py[voice]
+yt-dlp
+PyNaCl
+audioop-lts
