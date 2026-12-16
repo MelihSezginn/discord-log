@@ -233,9 +233,9 @@ class MusicCog(commands.Cog):
             state.current = None
             state.loop_mode = "off"
             await vc.disconnect()
-            await interaction.response.send_message("Müzik durduruldu ve kanaldan ayrıldım.")
+            await interaction.response.send_message("Müzik durduruldu ve kanaldan ayrıldım la gardaş.")
         else:
-            await interaction.response.send_message("Şu anda bir ses kanalında değilim.", ephemeral=True)
+            await interaction.response.send_message("Şu anda bir ses kanalında değilim baba.", ephemeral=True)
 
 
 async def setup(bot: commands.Bot):
