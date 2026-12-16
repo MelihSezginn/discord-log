@@ -5,7 +5,10 @@ from collections import deque
 import discord
 from discord import app_commands
 from discord.ext import commands
+import imageio_ffmpeg
 import yt_dlp
+
+FFMPEG_EXE = imageio_ffmpeg.get_ffmpeg_exe()
 
 
 def get_cookie_file() -> str | None:
@@ -21,12 +24,17 @@ def get_cookie_file() -> str | None:
 
 def build_ytdl() -> yt_dlp.YoutubeDL:
     options = {
-        "format": "bestaudio/best",
+        "format": "bestaudio[protocol^=http]/bestaudio/best",
         "default_search": "ytsearch",
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
         "source_address": "0.0.0.0",
+        "extractor_args": {
+            "youtube": {
+                "player_client": ["android_vr", "web_safari", "tv"],
+            }
+        },
     }
     cookie_file = get_cookie_file()
     if cookie_file:
@@ -34,12 +42,21 @@ def build_ytdl() -> yt_dlp.YoutubeDL:
     return yt_dlp.YoutubeDL(options)
 
 
-FFMPEG_OPTIONS = {
-    "before_options": "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5",
-    "options": "-vn -b:a 192k",
-}
-
 ytdl = build_ytdl()
+
+
+def get_ffmpeg_options(stream_url: str) -> dict:
+    """HLS (.m3u8) ve normal HTTP akışları için uyumlu FFmpeg ayarlarını döndürür."""
+    if ".m3u8" in stream_url:
+        return {
+            "executable": FFMPEG_EXE,
+            "options": "-vn -b:a 192k",
+        }
+    return {
+        "executable": FFMPEG_EXE,
+        "before_options": "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5",
+        "options": "-vn -b:a 192k",
+    }
 
 
 def _extract(query: str) -> dict | None:
@@ -63,7 +80,6 @@ def fetch_track_sync(query: str) -> dict | None:
     try:
         return _extract(query)
     except Exception as first_err:
-        # YouTube bot doğrulamasına takılırsa ve arama metni girildiyse SoundCloud'dan dene
         if not is_url:
             try:
                 return _extract(f"scsearch1:{query}")
@@ -130,7 +146,8 @@ class GuildMusicState:
                 print(f"[{self.guild.name}] Ses hatası: {error}")
             asyncio.run_coroutine_threadsafe(self.play_next(), self.bot.loop)
 
-        source = discord.FFmpegPCMAudio(resolved["stream_url"], **FFMPEG_OPTIONS)
+        ffmpeg_opts = get_ffmpeg_options(resolved["stream_url"])
+        source = discord.FFmpegPCMAudio(resolved["stream_url"], **ffmpeg_opts)
         vc.play(source, after=after_playback)
         self.schedule_prefetch()
 
@@ -233,9 +250,9 @@ class MusicCog(commands.Cog):
             state.current = None
             state.loop_mode = "off"
             await vc.disconnect()
-            await interaction.response.send_message("Müzik durduruldu ve kanaldan ayrıldım la gardaş.")
+            await interaction.response.send_message("Müzik durduruldu ve kanaldan ayrıldım.")
         else:
-            await interaction.response.send_message("Şu anda bir ses kanalında değilim baba.", ephemeral=True)
+            await interaction.response.send_message("Şu anda bir ses kanalında değilim.", ephemeral=True)
 
 
 async def setup(bot: commands.Bot):
