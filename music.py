@@ -1,5 +1,6 @@
 import asyncio
 import os
+import sys
 import tempfile
 from collections import deque
 import discord
@@ -7,6 +8,11 @@ from discord import app_commands
 from discord.ext import commands
 import imageio_ffmpeg
 import yt_dlp
+
+# pip ile kurulan deno gibi araçların Render ortamında bulunabilmesi için PATH'e ekle
+BIN_DIR = os.path.dirname(sys.executable)
+if BIN_DIR not in os.environ.get("PATH", ""):
+    os.environ["PATH"] = f"{BIN_DIR}:{os.environ.get('PATH', '')}"
 
 FFMPEG_EXE = imageio_ffmpeg.get_ffmpeg_exe()
 
@@ -24,11 +30,13 @@ def get_cookie_file() -> str | None:
 
 def build_ytdl() -> yt_dlp.YoutubeDL:
     options = {
-        "format": "bestaudio/best",
+        "format": "bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio/best",
         "default_search": "ytsearch1",
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
+        "nocheckcertificate": True,
+        "geo_bypass": True,
         "source_address": "0.0.0.0",
     }
     cookie_file = get_cookie_file()
@@ -40,32 +48,57 @@ def build_ytdl() -> yt_dlp.YoutubeDL:
 ytdl = build_ytdl()
 
 
-def get_ffmpeg_options(stream_url: str) -> dict:
-    if ".m3u8" in stream_url:
-        return {
-            "executable": FFMPEG_EXE,
-            "options": "-vn -b:a 192k",
-        }
-    return {
+def build_ffmpeg_options(track: dict) -> dict:
+    """YouTube'un 403 vermemesi için yt-dlp başlıklarını FFmpeg'e aktarır."""
+    stream_url = track["stream_url"]
+    headers = track.get("http_headers") or {}
+
+    before_parts = []
+    if ".m3u8" not in stream_url:
+        before_parts.append("-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5")
+
+    user_agent = headers.get("User-Agent")
+    if user_agent:
+        safe_ua = user_agent.replace('"', "")
+        before_parts.append(f'-user_agent "{safe_ua}"')
+
+    header_lines = []
+    for key in ("Cookie", "Referer", "Origin"):
+        val = headers.get(key)
+        if val:
+            header_lines.append(f"{key}: {val}")
+    if header_lines:
+        raw_headers = "\\r\\n".join(header_lines) + "\\r\\n"
+        before_parts.append(f'-headers "{raw_headers}"')
+
+    opts = {
         "executable": FFMPEG_EXE,
-        "before_options": "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5",
         "options": "-vn -b:a 192k",
     }
+    if before_parts:
+        opts["before_options"] = " ".join(before_parts)
+    return opts
 
 
 def fetch_track_sync(query: str) -> dict | None:
-    search_query = query if query.startswith(("http://", "https://")) else f"ytsearch1:{query}"
+    clean_query = query.strip()
+    is_url = clean_query.startswith(("http://", "https://"))
+    search_query = clean_query if is_url else f"ytsearch1:{clean_query}"
+
     info = ytdl.extract_info(search_query, download=False)
     if not info:
         return None
     if "entries" in info:
-        if not info["entries"]:
+        entries = [e for e in info["entries"] if e]
+        if not entries:
             return None
-        info = info["entries"][0]
+        info = entries[0]
+
     return {
         "stream_url": info["url"],
+        "http_headers": info.get("http_headers") or {},
         "title": info.get("title", "Bilinmeyen Parça"),
-        "webpage_url": info.get("webpage_url", query),
+        "webpage_url": info.get("webpage_url", clean_query),
         "query": info.get("webpage_url", search_query),
     }
 
@@ -111,6 +144,7 @@ class GuildMusicState:
                     "query": self.current["query"],
                     "requester": self.current.get("requester", "Bilinmiyor"),
                     "stream_url": None,
+                    "http_headers": {},
                 })
             if not self.queue:
                 self.current = None
@@ -129,7 +163,7 @@ class GuildMusicState:
                 print(f"[{self.guild.name}] Ses hatası: {error}")
             asyncio.run_coroutine_threadsafe(self.play_next(), self.bot.loop)
 
-        ffmpeg_opts = get_ffmpeg_options(resolved["stream_url"])
+        ffmpeg_opts = build_ffmpeg_options(resolved)
         source = discord.FFmpegPCMAudio(resolved["stream_url"], **ffmpeg_opts)
         vc.play(source, after=after_playback)
         self.schedule_prefetch()
@@ -166,17 +200,21 @@ class MusicCog(commands.Cog):
         await interaction.response.defer(thinking=True)
         target_channel = interaction.user.voice.channel
         vc = interaction.guild.voice_client
-
-        if vc is None:
-            vc = await target_channel.connect(self_deaf=True)
-        elif vc.channel != target_channel:
-            await vc.move_to(target_channel)
-
-        state = self.get_state(interaction.guild)
         loop = asyncio.get_running_loop()
 
+        # Botu anında sese sokarken eşzamanlı olarak şarkıyı YouTube'dan bul
+        async def ensure_voice():
+            nonlocal vc
+            if vc is None:
+                vc = await target_channel.connect(self_deaf=True)
+            elif vc.channel != target_channel:
+                await vc.move_to(target_channel)
+
         try:
-            track = await loop.run_in_executor(None, fetch_track_sync, sarki)
+            _, track = await asyncio.gather(
+                ensure_voice(),
+                loop.run_in_executor(None, fetch_track_sync, sarki),
+            )
         except Exception as e:
             await interaction.followup.send(f"Şarkı alınırken hata oluştu: `{e}`")
             return
@@ -185,6 +223,7 @@ class MusicCog(commands.Cog):
             await interaction.followup.send("YouTube'da aramana uygun sonuç bulunamadı.")
             return
 
+        state = self.get_state(interaction.guild)
         track["requester"] = interaction.user.mention
         state.queue.append(track)
 
