@@ -408,7 +408,7 @@ async def _search_smart(self, query: str, node: wavelink.Node | None = None) -> 
 
         return []
 
-    async def _connect_healthy_player(self, channel: discord.VoiceChannel) -> wavelink.Player:
+async def _connect_healthy_player(self, channel: discord.VoiceChannel) -> wavelink.Player:
         """Gir-çık döngüsüne girmeden sağlıklı sunucuyla ses kanalına bağlanır."""
         tried: set[str] = set()
         last_err: Exception | None = None
@@ -439,8 +439,7 @@ async def _search_smart(self, query: str, node: wavelink.Node | None = None) -> 
                         pass
 
         raise RuntimeError(f"Ses kanalına bağlanılamadı: {last_err}")
-
-    async def _handle_play(self, interaction: discord.Interaction, query: str, play_now: bool):
+async def _handle_play(self, interaction: discord.Interaction, query: str, play_now: bool):
         if not interaction.user.voice or not interaction.user.voice.channel:
             await interaction.response.send_message("Önce bir ses kanalına katılmalısın.", ephemeral=True)
             return
