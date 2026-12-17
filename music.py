@@ -319,7 +319,6 @@ class MusicCog(commands.Cog):
         return self.meta[guild_id]
 
     def _pick_best_node(self) -> wavelink.Node | None:
-        """Bağlı ve sorun çıkarmayan en düşük yüklü ses sunucusunu seçer."""
         connected = [
             n for n in wavelink.Pool.nodes.values()
             if n.status == wavelink.NodeStatus.CONNECTED and n.identifier not in self.failed_nodes
@@ -386,14 +385,13 @@ class MusicCog(commands.Cog):
                 player.queue.clear()
                 await player.disconnect()
 
-async def _search_smart(self, query: str, node: wavelink.Node | None = None) -> wavelink.Search:
+    async def _search_smart(self, query: str, node: wavelink.Node | None = None) -> wavelink.Search:
         cleaned = " ".join(clean_query(query).split())
         is_url = cleaned.startswith(("http://", "https://"))
 
         if is_url:
             return await asyncio.wait_for(wavelink.Playable.search(cleaned, node=node), timeout=8.0)
 
-        # Sırayla YouTube -> YouTube Music -> Spotify -> SoundCloud (sadece en son çare)
         search_sources = ["ytsearch", "ytmsearch", "spsearch", "scsearch"]
         for source in search_sources:
             try:
@@ -408,8 +406,7 @@ async def _search_smart(self, query: str, node: wavelink.Node | None = None) -> 
 
         return []
 
-async def _connect_healthy_player(self, channel: discord.VoiceChannel) -> wavelink.Player:
-        """Gir-çık döngüsüne girmeden sağlıklı sunucuyla ses kanalına bağlanır."""
+    async def _connect_healthy_player(self, channel: discord.VoiceChannel) -> wavelink.Player:
         tried: set[str] = set()
         last_err: Exception | None = None
 
@@ -439,7 +436,8 @@ async def _connect_healthy_player(self, channel: discord.VoiceChannel) -> waveli
                         pass
 
         raise RuntimeError(f"Ses kanalına bağlanılamadı: {last_err}")
-async def _handle_play(self, interaction: discord.Interaction, query: str, play_now: bool):
+
+    async def _handle_play(self, interaction: discord.Interaction, query: str, play_now: bool):
         if not interaction.user.voice or not interaction.user.voice.channel:
             await interaction.response.send_message("Önce bir ses kanalına katılmalısın.", ephemeral=True)
             return
@@ -521,18 +519,18 @@ async def _handle_play(self, interaction: discord.Interaction, query: str, play_
                 except Exception:
                     pass
 
-@app_commands.command(name="pub", description="Eski sırayı temizler ve yazdığın şarkıyı anında çalar.")
-@app_commands.describe(sarki="Şarkı adı veya YouTube / Spotify / SoundCloud linki")
-async def pub(self, interaction: discord.Interaction, sarki: str):
+    @app_commands.command(name="pub", description="Eski sırayı temizler ve yazdığın şarkıyı anında çalar.")
+    @app_commands.describe(sarki="Şarkı adı veya YouTube / Spotify / SoundCloud linki")
+    async def pub(self, interaction: discord.Interaction, sarki: str):
         await self._handle_play(interaction, sarki, play_now=True)
 
-@app_commands.command(name="sirayaekle", description="Çalan şarkıyı bozmadan sıraya yeni şarkı veya liste ekler.")
-@app_commands.describe(sarki="Sıraya eklenecek şarkı adı veya linki")
-async def sirayaekle(self, interaction: discord.Interaction, sarki: str):
+    @app_commands.command(name="sirayaekle", description="Çalan şarkıyı bozmadan sıraya yeni şarkı veya liste ekler.")
+    @app_commands.describe(sarki="Sıraya eklenecek şarkı adı veya linki")
+    async def sirayaekle(self, interaction: discord.Interaction, sarki: str):
         await self._handle_play(interaction, sarki, play_now=False)
 
-@app_commands.command(name="sira", description="Kuyrukta bekleyen şarkı listesini gösterir.")
-async def sira(self, interaction: discord.Interaction):
+    @app_commands.command(name="sira", description="Kuyrukta bekleyen şarkı listesini gösterir.")
+    async def sira(self, interaction: discord.Interaction):
         player: wavelink.Player | None = interaction.guild.voice_client  # type: ignore
         if not player or (not player.current and not player.queue):
             await interaction.response.send_message("Şu anda çalan veya sırada bekleyen şarkı yok.", ephemeral=True)
@@ -552,8 +550,8 @@ async def sira(self, interaction: discord.Interaction):
 
         await interaction.response.send_message("\n".join(lines), ephemeral=True)
 
-@app_commands.command(name="gec", description="Çalan şarkıyı anında geçer.")
-async def gec(self, interaction: discord.Interaction):
+    @app_commands.command(name="gec", description="Çalan şarkıyı anında geçer.")
+    async def gec(self, interaction: discord.Interaction):
         player: wavelink.Player | None = interaction.guild.voice_client  # type: ignore
         if not player or not player.playing:
             await interaction.response.send_message("Şu anda çalan bir şarkı yok.", ephemeral=True)
@@ -561,8 +559,8 @@ async def gec(self, interaction: discord.Interaction):
         await player.skip(force=True)
         await interaction.response.send_message(f"⏭️ {interaction.user.mention} şarkıyı geçti.")
 
-@app_commands.command(name="dongu", description="Döngü modunu değiştirir (Kapalı / Tek Şarkı / Tüm Sıra).")
-async def dongu(self, interaction: discord.Interaction):
+    @app_commands.command(name="dongu", description="Döngü modunu değiştirir (Kapalı / Tek Şarkı / Tüm Sıra).")
+    async def dongu(self, interaction: discord.Interaction):
         player: wavelink.Player | None = interaction.guild.voice_client  # type: ignore
         if not player:
             await interaction.response.send_message("Şu anda bir ses kanalında değilim.", ephemeral=True)
@@ -575,8 +573,8 @@ async def dongu(self, interaction: discord.Interaction):
         player.queue.mode = order[player.queue.mode]
         await interaction.response.send_message(f"🔁 Döngü modu: **{loop_label(player.queue.mode)}**")
 
-@app_commands.command(name="dur", description="Müziği durdurur ve botu sesten çıkarır.")
-async def dur(self, interaction: discord.Interaction):
+    @app_commands.command(name="dur", description="Müziği durdurur ve botu sesten çıkarır.")
+    async def dur(self, interaction: discord.Interaction):
         player: wavelink.Player | None = interaction.guild.voice_client  # type: ignore
         if player and player.connected:
             player.queue.clear()
