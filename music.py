@@ -1,3 +1,4 @@
+import asyncio
 import os
 from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 import discord
@@ -7,15 +8,25 @@ import wavelink
 
 DEFAULT_THUMB = "https://i.imgur.com/8b2K7jM.png"
 
-# Yedekli ücretsiz Lavalink v4 ses sunucuları
+# Düşük yüklü ve güncel Lavalink v4 ses sunucuları (otomatik en sağlıklı olanı seçer)
 PUBLIC_NODES = [
     {
-        "identifier": "Jirayu-Main",
-        "uri": "https://lavalink.jirayu.net:443",
+        "identifier": "Trinium-v4",
+        "uri": "https://lavalink-v4.triniumhost.com:443",
+        "password": "free",
+    },
+    {
+        "identifier": "Vinster-v421",
+        "uri": "https://freelavalinkvinster.in:443",
         "password": "youshallnotpass",
     },
     {
-        "identifier": "Serenetia-Backup",
+        "identifier": "Naig-v4",
+        "uri": "https://lavalink.naig.me:443",
+        "password": "naig1229",
+    },
+    {
+        "identifier": "Serenetia-v4",
         "uri": "https://lavalinkv4.serenetia.com:443",
         "password": "https://seretia.link/discord",
     },
@@ -23,7 +34,7 @@ PUBLIC_NODES = [
 
 
 def clean_query(query: str) -> str:
-    """YouTube tek video linkindeki &list= / &start_radio= eklerini temizler ki 50 şarkılık liste çekmesin."""
+    """YouTube tek video linkindeki &list= / &start_radio= eklerini temizler."""
     q = query.strip()
     if not q.startswith(("http://", "https://")):
         return q
@@ -32,7 +43,6 @@ def clean_query(query: str) -> str:
     if "youtube.com" in host or "music.youtube.com" in host:
         params = parse_qs(parsed.query)
         if "v" in params:
-            # Sadece tek videoyu al, playlist/mix parametrelerini at
             clean_qs = urlencode({"v": params["v"][0]})
             return urlunparse((parsed.scheme, parsed.netloc, parsed.path, "", clean_qs, ""))
     return q
@@ -238,7 +248,7 @@ class ControlPanelLayout(ui.LayoutView):
                 discord.SelectOption(label="Ses • %40", value="40"),
                 discord.SelectOption(label="Ses • %80 (Önerilen)", value="80"),
                 discord.SelectOption(label="Ses • %100", value="100"),
-                discord.SelectOption(label="Ses • %130", value="130"),
+                discord.SelectOption(label="Ses • %120", value="120"),
             ],
         )
         vol_select.callback = self.on_volume
@@ -274,14 +284,19 @@ class ControlPanelLayout(ui.LayoutView):
         filters.reset()
 
         speed = float(meta["speed"])
+        bass = meta["bass"]
+
+        if speed == 1.0 and bass == "Kapalı":
+            await self.player.set_filters(filters)
+            return
+
         if speed != 1.0:
             filters.timescale.set(speed=speed, pitch=1.0, rate=1.0)
 
-        bass = meta["bass"]
         if bass == "Orta":
-            filters.equalizer.set(bands=[{"band": 0, "gain": 0.25}, {"band": 1, "gain": 0.20}, {"band": 2, "gain": 0.15}])
+            filters.equalizer.set(bands=[{"band": 0, "gain": 0.22}, {"band": 1, "gain": 0.16}, {"band": 2, "gain": 0.10}])
         elif bass == "Yüksek":
-            filters.equalizer.set(bands=[{"band": 0, "gain": 0.45}, {"band": 1, "gain": 0.35}, {"band": 2, "gain": 0.25}])
+            filters.equalizer.set(bands=[{"band": 0, "gain": 0.38}, {"band": 1, "gain": 0.28}, {"band": 2, "gain": 0.18}])
 
         await self.player.set_filters(filters)
 
@@ -307,11 +322,25 @@ class MusicCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.meta: dict[int, dict] = {}
+        self.failed_nodes: set[str] = set()
 
     def get_meta(self, guild_id: int) -> dict:
         if guild_id not in self.meta:
             self.meta[guild_id] = {"requester": "Bilinmiyor", "speed": "1.0", "bass": "Kapalı", "message": None}
         return self.meta[guild_id]
+
+    def _pick_best_node(self) -> wavelink.Node | None:
+        """Bağlı ve sorun çıkarmayan en düşük yüklü ses sunucusunu seçer."""
+        connected = [
+            n for n in wavelink.Pool.nodes.values()
+            if n.status == wavelink.NodeStatus.CONNECTED and n.identifier not in self.failed_nodes
+        ]
+        if not connected:
+            self.failed_nodes.clear()
+            connected = [n for n in wavelink.Pool.nodes.values() if n.status == wavelink.NodeStatus.CONNECTED]
+        if not connected:
+            return None
+        return min(connected, key=lambda n: len(n.players))
 
     async def cog_load(self):
         nodes: list[wavelink.Node] = []
@@ -328,7 +357,8 @@ class MusicCog(commands.Cog):
 
     @commands.Cog.listener()
     async def on_wavelink_node_ready(self, payload: wavelink.NodeReadyEventPayload):
-        print(f"Ses sunucusu bağlandı: {payload.node.identifier}")
+        self.failed_nodes.discard(payload.node.identifier)
+        print(f"Ses sunucusu hazır: {payload.node.identifier}")
 
     @commands.Cog.listener()
     async def on_wavelink_track_start(self, payload: wavelink.TrackStartEventPayload):
@@ -371,40 +401,79 @@ class MusicCog(commands.Cog):
         cleaned = clean_query(query)
         is_url = cleaned.startswith(("http://", "https://"))
         try:
-            tracks = await wavelink.Playable.search(cleaned)
+            tracks = await asyncio.wait_for(wavelink.Playable.search(cleaned), timeout=8.0)
             if tracks:
                 return tracks
         except Exception:
             if is_url:
                 raise
         if not is_url:
-            return await wavelink.Playable.search(cleaned, source="scsearch")
+            return await asyncio.wait_for(wavelink.Playable.search(cleaned, source="scsearch"), timeout=8.0)
         return []
+
+    async def _connect_healthy_player(self, channel: discord.VoiceChannel) -> wavelink.Player:
+        """Gir-çık döngüsüne girmeden sağlıklı sunucuyla ses kanalına bağlanır."""
+        tried: set[str] = set()
+        last_err: Exception | None = None
+
+        for _ in range(len(wavelink.Pool.nodes) or 1):
+            node = self._pick_best_node()
+            if not node or node.identifier in tried:
+                break
+            tried.add(node.identifier)
+
+            try:
+                def factory(client: discord.Client, ch: discord.abc.Connectable) -> wavelink.Player:
+                    return wavelink.Player(client, ch, nodes=[node])
+
+                player = await asyncio.wait_for(
+                    channel.connect(cls=factory, self_deaf=True, reconnect=False),
+                    timeout=8.0,
+                )
+                await player.set_volume(80)
+                return player
+            except Exception as err:
+                last_err = err
+                self.failed_nodes.add(node.identifier)
+                if channel.guild.voice_client:
+                    try:
+                        await channel.guild.voice_client.disconnect(force=True)
+                    except Exception:
+                        pass
+
+        raise RuntimeError(f"Ses kanalına bağlanılamadı: {last_err}")
 
     async def _handle_play(self, interaction: discord.Interaction, query: str, play_now: bool):
         if not interaction.user.voice or not interaction.user.voice.channel:
             await interaction.response.send_message("Önce bir ses kanalına katılmalısın.", ephemeral=True)
             return
 
-        if not wavelink.Pool.nodes:
-            await interaction.response.send_message("Ses sunucusu henüz bağlanıyor, birkaç saniye sonra tekrar dene.", ephemeral=True)
+        if not self._pick_best_node():
+            await interaction.response.send_message("Ses sunucuları şu an bağlanıyor, 5 saniye sonra tekrar dene.", ephemeral=True)
             return
 
         await interaction.response.defer(thinking=True)
         target_channel = interaction.user.voice.channel
 
-        player: wavelink.Player | None = interaction.guild.voice_client  # type: ignore
-        if not player:
-            player = await target_channel.connect(cls=wavelink.Player, self_deaf=True)
-            await player.set_volume(80)
-        elif player.channel != target_channel:
-            await player.move_to(target_channel)
+        try:
+            player: wavelink.Player | None = interaction.guild.voice_client  # type: ignore
+            if not player or not player.connected:
+                if player:
+                    await player.disconnect(force=True)
+                player = await self._connect_healthy_player(target_channel)
+            elif player.channel != target_channel:
+                await asyncio.wait_for(player.move_to(target_channel), timeout=6.0)
+        except Exception as e:
+            await interaction.followup.send(f"Ses odasına bağlanırken sorun oluştu: `{e}`")
+            return
 
-        # Kendi kafasına alakasız şarkı çalmasın diye autoplay tamamen kapalı
         player.autoplay = wavelink.AutoPlayMode.disabled
 
         try:
             tracks = await self._search_smart(query)
+        except asyncio.TimeoutError:
+            await interaction.followup.send("Arama zaman aşımına uğradı, tekrar dene.")
+            return
         except Exception as e:
             await interaction.followup.send(f"Şarkı aranırken hata oluştu: `{e}`")
             return
@@ -416,17 +485,15 @@ class MusicCog(commands.Cog):
         meta = self.get_meta(interaction.guild.id)
         meta["requester"] = interaction.user.mention
 
-        # /pub komutu: eski sırayı temizle ve doğrudan yeni şarkıyı başlat
         if play_now:
             player.queue.clear()
-            track = tracks[0] if isinstance(tracks, wavelink.Playlist) else tracks[0]
+            track = tracks[0]
             track.extras = {"requester": interaction.user.mention}
             await player.play(track, replace=True)
             sent = await interaction.followup.send(view=NowPlayingLayout(self, player), wait=True)
             meta["message"] = sent
             return
 
-        # /sirayaekle komutu: çalan şarkıyı bozmadan kuyruğa ekle
         if isinstance(tracks, wavelink.Playlist):
             for t in tracks:
                 t.extras = {"requester": interaction.user.mention}
