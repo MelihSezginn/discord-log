@@ -521,18 +521,18 @@ async def _handle_play(self, interaction: discord.Interaction, query: str, play_
                 except Exception:
                     pass
 
-    @app_commands.command(name="pub", description="Eski sırayı temizler ve yazdığın şarkıyı anında çalar.")
-    @app_commands.describe(sarki="Şarkı adı veya YouTube / Spotify / SoundCloud linki")
-    async def pub(self, interaction: discord.Interaction, sarki: str):
+@app_commands.command(name="pub", description="Eski sırayı temizler ve yazdığın şarkıyı anında çalar.")
+@app_commands.describe(sarki="Şarkı adı veya YouTube / Spotify / SoundCloud linki")
+async def pub(self, interaction: discord.Interaction, sarki: str):
         await self._handle_play(interaction, sarki, play_now=True)
 
-    @app_commands.command(name="sirayaekle", description="Çalan şarkıyı bozmadan sıraya yeni şarkı veya liste ekler.")
-    @app_commands.describe(sarki="Sıraya eklenecek şarkı adı veya linki")
-    async def sirayaekle(self, interaction: discord.Interaction, sarki: str):
+@app_commands.command(name="sirayaekle", description="Çalan şarkıyı bozmadan sıraya yeni şarkı veya liste ekler.")
+@app_commands.describe(sarki="Sıraya eklenecek şarkı adı veya linki")
+async def sirayaekle(self, interaction: discord.Interaction, sarki: str):
         await self._handle_play(interaction, sarki, play_now=False)
 
-    @app_commands.command(name="sira", description="Kuyrukta bekleyen şarkı listesini gösterir.")
-    async def sira(self, interaction: discord.Interaction):
+@app_commands.command(name="sira", description="Kuyrukta bekleyen şarkı listesini gösterir.")
+async def sira(self, interaction: discord.Interaction):
         player: wavelink.Player | None = interaction.guild.voice_client  # type: ignore
         if not player or (not player.current and not player.queue):
             await interaction.response.send_message("Şu anda çalan veya sırada bekleyen şarkı yok.", ephemeral=True)
@@ -552,8 +552,8 @@ async def _handle_play(self, interaction: discord.Interaction, query: str, play_
 
         await interaction.response.send_message("\n".join(lines), ephemeral=True)
 
-    @app_commands.command(name="gec", description="Çalan şarkıyı anında geçer.")
-    async def gec(self, interaction: discord.Interaction):
+@app_commands.command(name="gec", description="Çalan şarkıyı anında geçer.")
+async def gec(self, interaction: discord.Interaction):
         player: wavelink.Player | None = interaction.guild.voice_client  # type: ignore
         if not player or not player.playing:
             await interaction.response.send_message("Şu anda çalan bir şarkı yok.", ephemeral=True)
@@ -561,8 +561,8 @@ async def _handle_play(self, interaction: discord.Interaction, query: str, play_
         await player.skip(force=True)
         await interaction.response.send_message(f"⏭️ {interaction.user.mention} şarkıyı geçti.")
 
-    @app_commands.command(name="dongu", description="Döngü modunu değiştirir (Kapalı / Tek Şarkı / Tüm Sıra).")
-    async def dongu(self, interaction: discord.Interaction):
+@app_commands.command(name="dongu", description="Döngü modunu değiştirir (Kapalı / Tek Şarkı / Tüm Sıra).")
+async def dongu(self, interaction: discord.Interaction):
         player: wavelink.Player | None = interaction.guild.voice_client  # type: ignore
         if not player:
             await interaction.response.send_message("Şu anda bir ses kanalında değilim.", ephemeral=True)
@@ -575,8 +575,8 @@ async def _handle_play(self, interaction: discord.Interaction, query: str, play_
         player.queue.mode = order[player.queue.mode]
         await interaction.response.send_message(f"🔁 Döngü modu: **{loop_label(player.queue.mode)}**")
 
-    @app_commands.command(name="dur", description="Müziği durdurur ve botu sesten çıkarır.")
-    async def dur(self, interaction: discord.Interaction):
+@app_commands.command(name="dur", description="Müziği durdurur ve botu sesten çıkarır.")
+async def dur(self, interaction: discord.Interaction):
         player: wavelink.Player | None = interaction.guild.voice_client  # type: ignore
         if player and player.connected:
             player.queue.clear()
