@@ -86,7 +86,7 @@ class NowPlayingLayout(ui.LayoutView):
             bar = build_progress_bar(player.position, track.length)
 
             header_section = ui.Section(
-                ui.TextDisplay(f"🎵 **ŞİMDİ ÇALIYOR**\n### [{track.title}]({track.uri})\n{track.author}"),
+                ui.TextDisplay(f"🎵 **PUB'DA ŞİMDİ ÇALIYOR**\n### [{track.title}]({track.uri})\n{track.author}"),
                 accessory=ui.Thumbnail(media=thumb_url),
             )
             container.add_item(header_section)
@@ -500,7 +500,7 @@ class MusicCog(commands.Cog):
             for t in tracks:
                 t.extras = {"requester": interaction.user.mention}
             await player.queue.put_wait(tracks)
-            added_text = f"📜 **{tracks.name}** listesinden `{len(tracks)}` parça sıraya eklendi ({interaction.user.mention})."
+            added_text = f"📜 **{tracks.name}** listesinden `{len(tracks)}` parça sıraya eklendi bekle baba ({interaction.user.mention})."
         else:
             track = tracks[0]
             track.extras = {"requester": interaction.user.mention}
@@ -563,7 +563,7 @@ class MusicCog(commands.Cog):
     async def dongu(self, interaction: discord.Interaction):
         player: wavelink.Player | None = interaction.guild.voice_client  # type: ignore
         if not player:
-            await interaction.response.send_message("Şu anda bir ses kanalında değilim.", ephemeral=True)
+            await interaction.response.send_message("Şu anda bir ses kanalında değilim .", ephemeral=True)
             return
         order = {
             wavelink.QueueMode.normal: wavelink.QueueMode.loop,
