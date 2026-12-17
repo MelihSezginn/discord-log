@@ -8,13 +8,7 @@ import wavelink
 
 DEFAULT_THUMB = "https://i.imgur.com/8b2K7jM.png"
 
-# Düşük yüklü ve güncel Lavalink v4 ses sunucuları (otomatik en sağlıklı olanı seçer)
 PUBLIC_NODES = [
-    {
-        "identifier": "Trinium-v4",
-        "uri": "https://lavalink-v4.triniumhost.com:443",
-        "password": "free",
-    },
     {
         "identifier": "Vinster-v421",
         "uri": "https://freelavalinkvinster.in:443",
