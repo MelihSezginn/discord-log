@@ -386,18 +386,26 @@ class MusicCog(commands.Cog):
                 player.queue.clear()
                 await player.disconnect()
 
-    async def _search_smart(self, query: str) -> wavelink.Search:
-        cleaned = clean_query(query)
+async def _search_smart(self, query: str, node: wavelink.Node | None = None) -> wavelink.Search:
+        cleaned = " ".join(clean_query(query).split())
         is_url = cleaned.startswith(("http://", "https://"))
-        try:
-            tracks = await asyncio.wait_for(wavelink.Playable.search(cleaned), timeout=8.0)
-            if tracks:
-                return tracks
-        except Exception:
-            if is_url:
-                raise
-        if not is_url:
-            return await asyncio.wait_for(wavelink.Playable.search(cleaned, source="scsearch"), timeout=8.0)
+
+        if is_url:
+            return await asyncio.wait_for(wavelink.Playable.search(cleaned, node=node), timeout=8.0)
+
+        # Sırayla YouTube -> YouTube Music -> Spotify -> SoundCloud (sadece en son çare)
+        search_sources = ["ytsearch", "ytmsearch", "spsearch", "scsearch"]
+        for source in search_sources:
+            try:
+                tracks = await asyncio.wait_for(
+                    wavelink.Playable.search(cleaned, source=source, node=node),
+                    timeout=6.0,
+                )
+                if tracks:
+                    return tracks
+            except Exception:
+                continue
+
         return []
 
     async def _connect_healthy_player(self, channel: discord.VoiceChannel) -> wavelink.Player:
