@@ -467,7 +467,7 @@ async def _search_smart(self, query: str, node: wavelink.Node | None = None) -> 
         player.autoplay = wavelink.AutoPlayMode.disabled
 
         try:
-            tracks = await self._search_smart(query)
+            tracks = await self._search_smart(query, node=player.node)
         except asyncio.TimeoutError:
             await interaction.followup.send("Arama zaman aşımına uğradı, tekrar dene.")
             return
@@ -487,6 +487,14 @@ async def _search_smart(self, query: str, node: wavelink.Node | None = None) -> 
             track = tracks[0]
             track.extras = {"requester": interaction.user.mention}
             await player.play(track, replace=True)
+
+            old_msg: discord.Message | None = meta.get("message")
+            if old_msg:
+                try:
+                    await old_msg.delete()
+                except Exception:
+                    pass
+
             sent = await interaction.followup.send(view=NowPlayingLayout(self, player), wait=True)
             meta["message"] = sent
             return
