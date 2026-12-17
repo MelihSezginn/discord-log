@@ -15,11 +15,6 @@ PUBLIC_NODES = [
         "password": "youshallnotpass",
     },
     {
-        "identifier": "Naig-v4",
-        "uri": "https://lavalink.naig.me:443",
-        "password": "naig1229",
-    },
-    {
         "identifier": "Serenetia-v4",
         "uri": "https://lavalinkv4.serenetia.com:443",
         "password": "https://seretia.link/discord",
