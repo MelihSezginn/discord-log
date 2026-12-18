@@ -86,7 +86,7 @@ class NowPlayingLayout(ui.LayoutView):
             bar = build_progress_bar(player.position, track.length)
 
             header_section = ui.Section(
-                ui.TextDisplay(f"🎵 **PUB'DA ŞİMDİ ÇALIYOR**\n### [{track.title}]({track.uri})\n{track.author}"),
+                ui.TextDisplay(f"🎵 **ŞİMDİ ÇALIYOR**\n### [{track.title}]({track.uri})\n{track.author}"),
                 accessory=ui.Thumbnail(media=thumb_url),
             )
             container.add_item(header_section)
@@ -173,8 +173,14 @@ class NowPlayingLayout(ui.LayoutView):
     async def on_skip(self, interaction: discord.Interaction):
         if not await self._check_voice(interaction):
             return
-        await self.player.skip(force=True)
-        await interaction.response.send_message(f"⏭️ {interaction.user.mention} şarkıyı geçti.", delete_after=4)
+        await interaction.response.defer()
+        if self.player.queue:
+            next_track = self.player.queue.get()
+            await self.player.play(next_track, replace=True)
+            await interaction.followup.send(f"⏭️ {interaction.user.mention} şarkıyı geçti.", delete_after=4)
+        else:
+            await self.player.stop(force=True)
+            await interaction.followup.send(f"⏭️ {interaction.user.mention} şarkıyı geçti (sırada başka parça yok).", delete_after=4)
 
     async def on_loop(self, interaction: discord.Interaction):
         if not await self._check_voice(interaction):
@@ -213,7 +219,7 @@ class NowPlayingLayout(ui.LayoutView):
 
 
 class ControlPanelLayout(ui.LayoutView):
-    """Ses, Hız ve Bas ayarlarının yapıldığı açılır kontrol paneli."""
+    """Tek tıkla anında çalışan Ses, Hız ve Bas kontrol paneli."""
 
     def __init__(self, cog: "MusicCog", player: wavelink.Player):
         super().__init__(timeout=180)
@@ -225,47 +231,65 @@ class ControlPanelLayout(ui.LayoutView):
         track_title = player.current.title if player.current else "Parça Yok"
         container.add_item(
             ui.TextDisplay(
-                f"🎛️ **Müzik Kontrolleri**\n**{track_title}**\n\n"
+                f"🎛️ **Müzik Kontrolleri** (Tek tıkla aktif olur)\n**{track_title}**\n\n"
                 f"🔊 `{player.volume}%`  •  ⏱️ `Hız: {meta['speed']}x`  •  🎚️ `Bas: {meta['bass']}`"
             )
         )
         container.add_item(ui.Separator())
 
-        vol_select = ui.Select(
-            placeholder=f"🔊 Ses • {player.volume}%",
-            options=[
-                discord.SelectOption(label="Ses • %40", value="40"),
-                discord.SelectOption(label="Ses • %80 (Önerilen)", value="80"),
-                discord.SelectOption(label="Ses • %100", value="100"),
-                discord.SelectOption(label="Ses • %120", value="120"),
-            ],
-        )
-        vol_select.callback = self.on_volume
-        container.add_item(ui.ActionRow(vol_select))
+        # 1. Satır: Ses Seviyesi (tek tık)
+        vol_buttons = []
+        for val in (50, 80, 100, 125):
+            btn = ui.Button(
+                label=f"%{val}",
+                emoji="🔊" if val == 80 else None,
+                style=discord.ButtonStyle.primary if player.volume == val else discord.ButtonStyle.secondary,
+                custom_id=f"cp_vol_{val}",
+            )
+            btn.callback = self._make_vol_callback(val)
+            vol_buttons.append(btn)
+        container.add_item(ui.ActionRow(*vol_buttons))
 
-        speed_select = ui.Select(
-            placeholder=f"⏱️ Hız • {meta['speed']}x",
-            options=[
-                discord.SelectOption(label="Hız • 0.85x (Slowed)", value="0.85"),
-                discord.SelectOption(label="Hız • 1.0x (Normal)", value="1.0"),
-                discord.SelectOption(label="Hız • 1.2x (Speed Up)", value="1.2"),
-            ],
-        )
-        speed_select.callback = self.on_speed
-        container.add_item(ui.ActionRow(speed_select))
+        # 2. Satır: Hız (tek tık)
+        speed_buttons = []
+        for val, label in (("0.85", "0.85x Slow"), ("1.0", "1.0x Normal"), ("1.2", "1.2x Hızlı")):
+            btn = ui.Button(
+                label=label,
+                style=discord.ButtonStyle.primary if meta["speed"] == val else discord.ButtonStyle.secondary,
+                custom_id=f"cp_spd_{val}",
+            )
+            btn.callback = self._make_speed_callback(val)
+            speed_buttons.append(btn)
+        container.add_item(ui.ActionRow(*speed_buttons))
 
-        bass_select = ui.Select(
-            placeholder=f"🎚️ Bas • {meta['bass']}",
-            options=[
-                discord.SelectOption(label="Bas • Kapalı", value="Kapalı"),
-                discord.SelectOption(label="Bas • Orta", value="Orta"),
-                discord.SelectOption(label="Bas • Yüksek", value="Yüksek"),
-            ],
+        # 3. Satır: Bas + Sıfırla (tek tık)
+        bass_buttons = []
+        for val, label in (("Kapalı", "Bas Kapalı"), ("Orta", "Bas Orta"), ("Yüksek", "Bas Yüksek")):
+            btn = ui.Button(
+                label=label,
+                style=discord.ButtonStyle.primary if meta["bass"] == val else discord.ButtonStyle.secondary,
+                custom_id=f"cp_bass_{val}",
+            )
+            btn.callback = self._make_bass_callback(val)
+            bass_buttons.append(btn)
+
+        reset_btn = ui.Button(
+            label="Sıfırla",
+            emoji="↩️",
+            style=discord.ButtonStyle.danger,
+            custom_id="cp_reset",
         )
-        bass_select.callback = self.on_bass
-        container.add_item(ui.ActionRow(bass_select))
+        reset_btn.callback = self._on_reset
+        bass_buttons.append(reset_btn)
+        container.add_item(ui.ActionRow(*bass_buttons))
 
         self.add_item(container)
+
+    async def _check_voice(self, interaction: discord.Interaction) -> bool:
+        if not interaction.user.voice or not self.player.connected or interaction.user.voice.channel != self.player.channel:
+            await interaction.response.send_message("Botla aynı ses kanalında olmalısın.", ephemeral=True)
+            return False
+        return True
 
     async def _apply_filters(self):
         meta = self.cog.get_meta(self.player.guild.id)
@@ -275,36 +299,80 @@ class ControlPanelLayout(ui.LayoutView):
         speed = float(meta["speed"])
         bass = meta["bass"]
 
-        if speed == 1.0 and bass == "Kapalı":
-            await self.player.set_filters(filters)
-            return
-
         if speed != 1.0:
             filters.timescale.set(speed=speed, pitch=1.0, rate=1.0)
 
         if bass == "Orta":
-            filters.equalizer.set(bands=[{"band": 0, "gain": 0.22}, {"band": 1, "gain": 0.16}, {"band": 2, "gain": 0.10}])
+            filters.equalizer.set(
+                bands=[
+                    {"band": 0, "gain": 0.25},
+                    {"band": 1, "gain": 0.20},
+                    {"band": 2, "gain": 0.14},
+                ]
+            )
         elif bass == "Yüksek":
-            filters.equalizer.set(bands=[{"band": 0, "gain": 0.38}, {"band": 1, "gain": 0.28}, {"band": 2, "gain": 0.18}])
+            filters.equalizer.set(
+                bands=[
+                    {"band": 0, "gain": 0.42},
+                    {"band": 1, "gain": 0.32},
+                    {"band": 2, "gain": 0.22},
+                ]
+            )
 
-        await self.player.set_filters(filters)
+        # seek=True sayesinde Lavalink ses tamponunu temizler ve efekt ANINDA duyulur
+        await self.player.set_filters(filters, seek=True)
 
-    async def on_volume(self, interaction: discord.Interaction):
-        val = int(interaction.data["values"][0])
-        await self.player.set_volume(val)
-        await interaction.response.edit_message(view=ControlPanelLayout(self.cog, self.player))
-
-    async def on_speed(self, interaction: discord.Interaction):
+    async def _refresh_both(self, interaction: discord.Interaction):
+        await interaction.edit_original_response(view=ControlPanelLayout(self.cog, self.player))
         meta = self.cog.get_meta(self.player.guild.id)
-        meta["speed"] = interaction.data["values"][0]
-        await self._apply_filters()
-        await interaction.response.edit_message(view=ControlPanelLayout(self.cog, self.player))
+        main_msg: discord.Message | None = meta.get("message")
+        if main_msg:
+            try:
+                await main_msg.edit(view=NowPlayingLayout(self.cog, self.player))
+            except Exception:
+                pass
 
-    async def on_bass(self, interaction: discord.Interaction):
+    def _make_vol_callback(self, val: int):
+        async def callback(interaction: discord.Interaction):
+            if not await self._check_voice(interaction):
+                return
+            await interaction.response.defer()
+            await self.player.set_volume(val)
+            await self._refresh_both(interaction)
+        return callback
+
+    def _make_speed_callback(self, val: str):
+        async def callback(interaction: discord.Interaction):
+            if not await self._check_voice(interaction):
+                return
+            await interaction.response.defer()
+            meta = self.cog.get_meta(self.player.guild.id)
+            meta["speed"] = val
+            await self._apply_filters()
+            await self._refresh_both(interaction)
+        return callback
+
+    def _make_bass_callback(self, val: str):
+        async def callback(interaction: discord.Interaction):
+            if not await self._check_voice(interaction):
+                return
+            await interaction.response.defer()
+            meta = self.cog.get_meta(self.player.guild.id)
+            meta["bass"] = val
+            await self._apply_filters()
+            await self._refresh_both(interaction)
+        return callback
+
+    async def _on_reset(self, interaction: discord.Interaction):
+        if not await self._check_voice(interaction):
+            return
+        await interaction.response.defer()
         meta = self.cog.get_meta(self.player.guild.id)
-        meta["bass"] = interaction.data["values"][0]
+        meta["speed"] = "1.0"
+        meta["bass"] = "Kapalı"
+        await self.player.set_volume(80)
         await self._apply_filters()
-        await interaction.response.edit_message(view=ControlPanelLayout(self.cog, self.player))
+        await self._refresh_both(interaction)
 
 
 class MusicCog(commands.Cog):
@@ -362,12 +430,62 @@ class MusicCog(commands.Cog):
                 pass
 
     @commands.Cog.listener()
+    async def on_wavelink_track_exception(self, payload: wavelink.TrackExceptionEventPayload):
+        """YouTube'dan çekilen bir parça çalamazsa otomatik SoundCloud / YT Music yedeğini dener."""
+        player = payload.player
+        track = payload.track
+        if not player or not track:
+            return
+
+        already_retried = getattr(track, "extras", None) and getattr(track.extras, "fallback_tried", False)
+        if not already_retried:
+            fallback_query = f"{track.author} {track.title}".strip()
+            for source in ("scsearch", "ytmsearch"):
+                try:
+                    found = await asyncio.wait_for(
+                        wavelink.Playable.search(fallback_query, source=source, node=player.node),
+                        timeout=6.0,
+                    )
+                    if found:
+                        alt = found[0]
+                        orig_req = (
+                            getattr(track, "extras", None)
+                            and getattr(track.extras, "requester", None)
+                            or self.get_meta(player.guild.id).get("requester", "Bilinmiyor")
+                        )
+                        alt.extras = {"requester": orig_req, "fallback_tried": True}
+                        await player.play(alt, replace=True)
+                        return
+                except Exception:
+                    continue
+
+        await self._play_next_in_queue(player)
+
+    @commands.Cog.listener()
     async def on_wavelink_track_end(self, payload: wavelink.TrackEndEventPayload):
         player = payload.player
         if not player:
             return
-        if not player.queue and not player.playing:
-            meta = self.get_meta(player.guild.id)
+
+        # Yeni şarkıyla değiştirildiyse veya elle durdurulduysa sırayı ilerletme
+        if payload.reason in ("replaced", "stopped", "cleanup"):
+            return
+
+        if payload.reason == "finished":
+            if player.queue.mode == wavelink.QueueMode.loop and payload.track:
+                await player.play(payload.track, replace=True)
+                return
+            if player.queue.mode == wavelink.QueueMode.loop_all and payload.track:
+                await player.queue.put_wait(payload.track)
+
+        await self._play_next_in_queue(player)
+
+    async def _play_next_in_queue(self, player: wavelink.Player):
+        meta = self.get_meta(player.guild.id)
+        if player.queue:
+            next_track = player.queue.get()
+            await player.play(next_track, replace=True)
+        else:
             msg: discord.Message | None = meta.get("message")
             if msg:
                 try:
@@ -461,6 +579,7 @@ class MusicCog(commands.Cog):
             await interaction.followup.send(f"Ses odasına bağlanırken sorun oluştu: `{e}`")
             return
 
+        # Sırayı kendimiz yönettiğimiz için rastgele öneriler kapalı
         player.autoplay = wavelink.AutoPlayMode.disabled
 
         try:
@@ -500,7 +619,7 @@ class MusicCog(commands.Cog):
             for t in tracks:
                 t.extras = {"requester": interaction.user.mention}
             await player.queue.put_wait(tracks)
-            added_text = f"📜 **{tracks.name}** listesinden `{len(tracks)}` parça sıraya eklendi bekle baba ({interaction.user.mention})."
+            added_text = f"📜 **{tracks.name}** listesinden `{len(tracks)}` parça sıraya eklendi ({interaction.user.mention})."
         else:
             track = tracks[0]
             track.extras = {"requester": interaction.user.mention}
@@ -508,7 +627,7 @@ class MusicCog(commands.Cog):
             added_text = f"➕ Sıraya eklendi (`#{len(player.queue)}`): **[{track.title}]({track.uri})** • Ekleyen: {interaction.user.mention}"
 
         if not player.playing:
-            await player.play(player.queue.get())
+            await player.play(player.queue.get(), replace=True)
             sent = await interaction.followup.send(view=NowPlayingLayout(self, player), wait=True)
             meta["message"] = sent
         else:
@@ -556,14 +675,17 @@ class MusicCog(commands.Cog):
         if not player or not player.playing:
             await interaction.response.send_message("Şu anda çalan bir şarkı yok.", ephemeral=True)
             return
-        await player.skip(force=True)
+        if player.queue:
+            await player.play(player.queue.get(), replace=True)
+        else:
+            await player.stop(force=True)
         await interaction.response.send_message(f"⏭️ {interaction.user.mention} şarkıyı geçti.")
 
     @app_commands.command(name="dongu", description="Döngü modunu değiştirir (Kapalı / Tek Şarkı / Tüm Sıra).")
     async def dongu(self, interaction: discord.Interaction):
         player: wavelink.Player | None = interaction.guild.voice_client  # type: ignore
         if not player:
-            await interaction.response.send_message("Şu anda bir ses kanalında değilim .", ephemeral=True)
+            await interaction.response.send_message("Şu anda bir ses kanalında değilim.", ephemeral=True)
             return
         order = {
             wavelink.QueueMode.normal: wavelink.QueueMode.loop,
