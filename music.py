@@ -3,7 +3,7 @@ import os
 from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 import discord
 from discord import app_commands, ui
-from discord.ext import commands
+from discord.ext import commands, tasks
 import wavelink
 
 DEFAULT_THUMB = "https://i.imgur.com/8b2K7jM.png"
@@ -237,7 +237,6 @@ class ControlPanelLayout(ui.LayoutView):
         )
         container.add_item(ui.Separator())
 
-        # 1. Satır: Ses Seviyesi (tek tık)
         vol_buttons = []
         for val in (50, 80, 100, 125):
             btn = ui.Button(
@@ -250,7 +249,6 @@ class ControlPanelLayout(ui.LayoutView):
             vol_buttons.append(btn)
         container.add_item(ui.ActionRow(*vol_buttons))
 
-        # 2. Satır: Hız (tek tık)
         speed_buttons = []
         for val, label in (("0.85", "0.85x Slow"), ("1.0", "1.0x Normal"), ("1.2", "1.2x Hızlı")):
             btn = ui.Button(
@@ -262,7 +260,6 @@ class ControlPanelLayout(ui.LayoutView):
             speed_buttons.append(btn)
         container.add_item(ui.ActionRow(*speed_buttons))
 
-        # 3. Satır: Bas + Sıfırla (tek tık)
         bass_buttons = []
         for val, label in (("Kapalı", "Bas Kapalı"), ("Orta", "Bas Orta"), ("Yüksek", "Bas Yüksek")):
             btn = ui.Button(
@@ -319,7 +316,6 @@ class ControlPanelLayout(ui.LayoutView):
                 ]
             )
 
-        # seek=True sayesinde Lavalink ses tamponunu temizler ve efekt ANINDA duyulur
         await self.player.set_filters(filters, seek=True)
 
     async def _refresh_both(self, interaction: discord.Interaction):
@@ -411,6 +407,36 @@ class MusicCog(commands.Cog):
 
         await wavelink.Pool.connect(nodes=nodes, client=self.bot, cache_capacity=100)
 
+        if not self.auto_restart.is_running():
+            self.auto_restart.start()
+
+    def cog_unload(self):
+        if self.auto_restart.is_running():
+            self.auto_restart.cancel()
+
+    @tasks.loop(hours=12)
+    async def auto_restart(self):
+        # İlk açılışta hemen yeniden başlatma
+        if self.auto_restart.current_loop == 0:
+            return
+
+        # Aktif müzik çalan kanal varsa bitmesini bekle (en fazla 1 saat)
+        for _ in range(60):
+            aktif_mi = any(
+                getattr(g.voice_client, "playing", False)
+                for g in self.bot.guilds
+            )
+            if not aktif_mi:
+                break
+            await asyncio.sleep(60)
+
+        print("Planlı 12 saatlik yeniden başlatma tetiklendi, servis yenileniyor...")
+        os._exit(1)
+
+    @auto_restart.before_loop
+    async def before_auto_restart(self):
+        await self.bot.wait_until_ready()
+
     @commands.Cog.listener()
     async def on_wavelink_node_ready(self, payload: wavelink.NodeReadyEventPayload):
         self.failed_nodes.discard(payload.node.identifier)
@@ -467,7 +493,6 @@ class MusicCog(commands.Cog):
         if not player:
             return
 
-        # Yeni şarkıyla değiştirildiyse veya elle durdurulduysa sırayı ilerletme
         if payload.reason in ("replaced", "stopped", "cleanup"):
             return
 
@@ -579,7 +604,6 @@ class MusicCog(commands.Cog):
             await interaction.followup.send(f"Ses odasına bağlanırken sorun oluştu: `{e}`")
             return
 
-        # Sırayı kendimiz yönettiğimiz için rastgele öneriler kapalı
         player.autoplay = wavelink.AutoPlayMode.disabled
 
         try:
