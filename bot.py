@@ -4,6 +4,7 @@ from discord.ext import commands
 from datetime import datetime, timezone
 from keep_alive import keep_alive
 from auto_restart import start_auto_restart
+await bot.load_extension("ai_chat")
 
 start_auto_restart(12)  # 12 saatte bir restart atar
 
