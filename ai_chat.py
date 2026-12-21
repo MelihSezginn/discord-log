@@ -1,0 +1,66 @@
+import os
+import discord
+from discord.ext import commands
+from groq import Groq
+
+client = Groq(api_key=os.getenv("GROQ_API_KEY"))
+
+# Botun karakterini buradan istediğin gibi ayarlayabilirsin
+SYSTEM_PROMPT = (
+    "Sen bir Discord sunucusunda takılan, ağzı bozuk, aşırı komik, kısa ve net"
+    " cevaplar veren bir botsun. Kullanıcılarla dalga geç, samimi ve sokak"
+    " ağzıyla/argo/küfürlü konuş ama asla uzun paragraflar yazma. Cevapların en"
+    " fazla 1-2 cümle olsun, direkt lafı sok veya espriyi patlat."
+)
+
+
+class AIChat(commands.Cog):
+
+  def __init__(self, bot):
+    self.bot = bot
+
+  @commands.Cog.listener()
+  async def on_message(self, message: discord.Message):
+    if message.author.bot:
+      return
+
+    # Bot etiketlendiyse veya botun bir mesajına yanıt verildiyse cevap verir
+    is_mentioned = self.bot.user in message.mentions
+    is_reply_to_bot = (
+        message.reference
+        and message.reference.resolved
+        and getattr(message.reference.resolved, "author", None) == self.bot.user
+    )
+
+    if not (is_mentioned or is_reply_to_bot):
+      return
+
+    user_text = (
+        message.content.replace(f"<@{self.bot.user.id}>", "")
+        .replace(f"<@!{self.bot.user.id}>", "")
+        .strip()
+    )
+    if not user_text:
+      await message.reply("Ne var la, boş etiket atma.")
+      return
+
+    async with message.channel.typing():
+      try:
+        response = client.chat.completions.create(
+            model="llama-3.3-70b-versatile",
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": user_text},
+            ],
+            max_tokens=150,
+            temperature=0.9,
+        )
+        reply = response.choices[0].message.content
+        await message.reply(reply)
+      except Exception as e:
+        print(f"AI Hatası: {e}")
+        await message.reply("Beynim yandı amk, sonra tekrar sor.")
+
+
+async def setup(bot):
+  await bot.add_cog(AIChat(bot))
