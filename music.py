@@ -180,8 +180,14 @@ class NowPlayingLayout(ui.LayoutView):
             await self.player.play(next_track, replace=True)
             await interaction.followup.send(f"⏭️ {interaction.user.mention} şarkıyı geçti.", delete_after=4)
         else:
-            await self.player.stop(force=True)    
-msg = await interaction.followup.send(f"⏭️ {interaction.user.mention} şarkıyı geçti (sırada başka parça yok).",wait=True,)await msg.delete(delay=4)
+            await self.player.stop(force=True) 
+            
+msg = await interaction.followup.send(
+    f"⏭️ {interaction.user.mention} şarkıyı geçti (sırada başka parça yok).",
+    wait=True,
+)
+await msg.delete(delay=4)
+
     async def on_loop(self, interaction: discord.Interaction):
         if not await self._check_voice(interaction):
             return
