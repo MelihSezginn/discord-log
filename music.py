@@ -12,13 +12,13 @@ DEFAULT_THUMB = "https://i.imgur.com/8b2K7jM.png"
 PUBLIC_NODES = [
     {
         "identifier": "Vinster-v421",
-        "uri": "https://freelavalinkvinster.in:443",
-        "password": "youshallnotpass",
+        "uri": "lavalink.jirayu.net:443",
+        "password": "https://seretia.link/discord",
     },
     {
-        "identifier": "Serenetia-v4",
+        "identifier": "lavalink",
         "uri": "https://lavalinkv4.serenetia.com:443",
-        "password": "https://seretia.link/discord",
+        "password": "youshallnotpass",
     },
 ]
 
