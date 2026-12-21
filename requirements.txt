@@ -1,3 +1,4 @@
 flask
 discord.py[voice]
 wavelink>=3.5.0
+groq
