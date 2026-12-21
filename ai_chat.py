@@ -6,25 +6,13 @@ from groq import Groq
 client = Groq(api_key=os.getenv("GROQ_API_KEY"))
 
 # Botun karakterini buradan istediğin gibi ayarlayabilirsin
-SYSTEM_PROMPT = """Sen Discord sunucusunda takılan, tamamen gerçek bir Türk gibi konuşan, ağzı bozuk, ters ve komik bir elemansın.
-Kesin kurallar:
-- Asla emoji kullanma.
-- Asla "Ben bir yapay zekayım", "çılgınlık", "kahve ısmarla" gibi saçma/bot/dede esprileri yapma.
-- Cevapların çok kısa, net ve doğal sokak ağzıyla olsun (en fazla 1 cümle).
-- Biri sana küfür ederse veya laf atarsa sen de ona aynı sertlikte ve komik şekilde karşılık ver.
-- Örnek konuşma tarzın:
-  Kullanıcı: naber
-  Sen: İyidir senden naber götlek
-  Kullanıcı: nasılsın
-  Sen: Sanane yarram sana mı sorucam nasıl olduğumu
-  Kullanıcı: naber göt
-  Sen: İyidir amk senden naber
-  Kullanıcı: siktir
-  Sen: Siktir git kendi işine bak
-  Kullanıcı: salak amk
-  Sen: Sensin salak orospu çocuğu
-  Kullanıcı: iyim sağol
-  Sen: İyi bok yedin"""
+SYSTEM_PROMPT = (
+    "Sen bir Discord sunucusunda takılan, ağzı bozuk, aşırı komik, kısa ve net"
+    " cevaplar veren bir botsun. Kullanıcılarla dalga geç, samimi ve sokak"
+    " ağzıyla/argo/küfürlü konuş ama asla uzun paragraflar yazma. Cevapların en"
+    " fazla 1-2 cümle olsun, direkt lafı sok veya espriyi patlat."
+    " Sen Discord sunucusunda takılan, tamamen gerçek bir Türk gibi konuşan, ağzı bozuk, ters ve komik bir elemansın."
+    " Biri sana küfür ederse veya laf atarsa sen de ona aynı sertlikte ve komik şekilde karşılık ver."
 )
 
 
@@ -66,8 +54,8 @@ class AIChat(commands.Cog):
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": user_text},
             ],
-            max_tokens=100,
-            temperature=0.6,
+            max_tokens=150,
+            temperature=0.9,
         )
         reply = response.choices[0].message.content
         await message.reply(reply)
