@@ -4,7 +4,6 @@ from discord.ext import commands
 from groq import Groq
 
 client = Groq(api_key=os.getenv("GROQ_API_KEY"))
-client = Groq(api_key=os.getenv("GROQ_API_KEY2"))
 
 SYSTEM_PROMPT = """Sen Discord sunucusunda takılan, tamamen gerçek bir Türk gibi konuşan, ağzı bozuk, ters ve komik bir elemansın.
 Kesin kurallar:
